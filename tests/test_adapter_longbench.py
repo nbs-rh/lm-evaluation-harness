@@ -202,6 +202,43 @@ def test_middle_truncation_preserves_prompt_edges_and_complete_continuations():
     assert stats["truncated_requests"] == 4
 
 
+def test_middle_truncation_uses_pair_encoding_for_continuation_without_extra_bos():
+    bos_token = 99
+    prompt_tokens = [10, 11, 12, 13]
+    continuation_tokens = [20, 21]
+    api = LocalCompletionsAPI(
+        tokenizer_backend=None,
+        tokenized_requests=False,
+        max_length=6,
+        loglikelihood_context_overflow="middle",
+    )
+    api.tok_encode = MagicMock(
+        side_effect={
+            "prompt": prompt_tokens,
+            # Simulate add_bos_token=True when encoding a continuation alone.
+            "CHOICE": [bos_token, *continuation_tokens],
+            "retained promptCHOICE": [10, 11, 13, *continuation_tokens],
+        }.__getitem__
+    )
+    api._encode_pair = MagicMock(
+        return_value=(prompt_tokens, continuation_tokens)
+    )
+    api.decode_batch = MagicMock(return_value=["retained promptCHOICE"])
+
+    sent_tokens, sent_text = api._middle_truncate_string_request(
+        "promptCHOICE", "CHOICE"
+    )
+
+    assert sent_tokens == [10, 11, 13, *continuation_tokens]
+    assert sent_text == "retained promptCHOICE"
+    api._encode_pair.assert_called_once_with("prompt", "CHOICE")
+    # The decoded candidate has no BOS inserted between the prompt and choice.
+    assert api.decode_batch.call_args_list[0].args[0] == [
+        [10, 11, 13, *continuation_tokens]
+    ]
+    assert bos_token not in api.decode_batch.call_args_list[0].args[0][0]
+
+
 def test_middle_truncation_rejects_choice_that_cannot_preserve_both_prompt_edges():
     api = LocalCompletionsAPI(
         tokenizer_backend=None,
@@ -313,8 +350,8 @@ def test_longbench_default_middle_truncation_preserves_string_prompt_edges_and_c
     api.tok_encode = MagicMock(side_effect=lambda text: list(map(ord, text)))
     api._encode_pair = MagicMock(
         side_effect=lambda context, continuation: (
-            list(range(len(context))),
-            list(range(len(continuation))),
+            list(map(ord, context)),
+            list(map(ord, continuation)),
         )
     )
 

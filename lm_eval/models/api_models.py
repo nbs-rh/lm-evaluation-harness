@@ -542,8 +542,12 @@ class TemplateAPI(TemplateLM):
             )
 
         prompt_text = sent_text[: -len(continuation)] if continuation else sent_text
-        prompt_tokens = self.tok_encode(prompt_text)
-        continuation_tokens = self.tok_encode(continuation)
+        # Match normal loglikelihood encoding: encode the full pair and split it
+        # at the prompt boundary. Encoding the continuation alone can add a BOS
+        # token that would then appear between the prompt and answer choice.
+        prompt_tokens, continuation_tokens = self._encode_pair(
+            prompt_text, continuation
+        )
         prompt_budget = self.max_length - len(continuation_tokens)
         if prompt_budget < 2:
             raise ValueError(
